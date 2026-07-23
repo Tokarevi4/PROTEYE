@@ -1,0 +1,9 @@
+[project]
+name = "proteye"
+version = "2.0.0-alpha1"
+description = "Multimodal AI platform for structural oncology"
+requires-python = ">=3.11"
+
+authors = [
+    {name = "Maxim Tokarev"}
+]

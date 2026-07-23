@@ -31,10 +31,25 @@ temp/
 uploads/
 
 # Data
-data/
+/data/
 
 # Visual (оставляем скрытие графиков, если нужно)
 outputs/
 
 # Archive
 archive/
+
+.idea/
+.vscode/
+
+outputs/
+data/raw/
+
+*.pt
+*.pth
+
+wandb/
+
+tensorboard/
+
+.ipynb_checkpoints/

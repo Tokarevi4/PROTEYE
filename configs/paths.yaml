@@ -1,0 +1,4 @@
+# Конфигурация путей проекта
+root_dir: "."
+data_dir: "./data"
+output_dir: "./outputs"
