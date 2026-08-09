@@ -1,21 +1,19 @@
-"""
-ProtEye protein graph builder.
-
-Constructs a residue-level graph from protein 3D coordinates.
-"""
-
 from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+import torch
 
 from interfaces.graph_builder import GraphBuilder
 from prot_eye.data.parsers.pdb_parser import extract_ca_atoms
+from prot_eye.protein_graph.data import ProteinGraphData
+from prot_eye.protein_graph.features import build_node_features
+from prot_eye.sequence.amino_acid_encoder import AminoAcidEncoder
 
 
-class ProteinGraphBuilder:
+class ProteinGraphBuilder(GraphBuilder):
     """
     Build a residue-level protein graph from a PDB structure.
 
@@ -34,32 +32,33 @@ class ProteinGraphBuilder:
             )
 
         self.cutoff = float(cutoff)
+        self.amino_acid_encoder = AminoAcidEncoder()
 
     @property
     def name(self) -> str:
         """Return graph builder name."""
+
         return self.__class__.__name__
 
     def build(
         self,
         data: str | Path,
         **kwargs: Any,
-    ) -> dict[str, Any]:
+    ) -> ProteinGraphData:
         """
-        Build a protein graph from a PDB file.
-
-        Parameters
-        ----------
-        data:
-            Path to the PDB file.
+        Build an integrated protein graph from a PDB file.
 
         Returns
         -------
-        dict[str, Any]
-            Dictionary containing coordinates, edges and metadata.
+        ProteinGraphData
+            Integrated residue-level protein graph.
         """
 
         atoms = extract_ca_atoms(data)
+
+        # ------------------------------------------------------
+        # Coordinates
+        # ------------------------------------------------------
 
         coords = np.asarray(
             [atom.coord for atom in atoms],
@@ -68,11 +67,19 @@ class ProteinGraphBuilder:
 
         n_nodes = len(coords)
 
+        if n_nodes == 0:
+            raise ValueError(
+                "No CA atoms were found in the PDB structure."
+            )
+
+        # ------------------------------------------------------
+        # Graph connectivity
+        # ------------------------------------------------------
+
         edges: list[list[int]] = []
 
         for i in range(n_nodes):
             for j in range(i + 1, n_nodes):
-
                 distance = np.linalg.norm(
                     coords[i] - coords[j]
                 )
@@ -92,33 +99,69 @@ class ProteinGraphBuilder:
                 dtype=np.int64,
             )
 
+        # ------------------------------------------------------
+        # Edge features
+        # ------------------------------------------------------
+
         edge_features = self._build_edge_features(
-            coords,
-            edge_index,
+            coords=coords,
+            edge_index=edge_index,
         )
 
-        return {
-            "coords": coords,
-            "edge_index": edge_index,
-            "edge_features": edge_features,
-            "residues": [
-                atom.residue
-                for atom in atoms
-            ],
-            "chains": [
-                atom.chain_id
-                for atom in atoms
-            ],
-            "residue_ids": [
-                atom.residue_id
-                for atom in atoms
-            ],
-            "metadata": {
+        # ------------------------------------------------------
+        # Residue metadata
+        # ------------------------------------------------------
+
+        residues = [
+            atom.residue
+            for atom in atoms
+        ]
+
+        chains = [
+            atom.chain_id
+            for atom in atoms
+        ]
+
+        residue_ids = [
+            atom.residue_id
+            for atom in atoms
+        ]
+
+        # ------------------------------------------------------
+        # Node features
+        # ------------------------------------------------------
+
+        positions_tensor = torch.from_numpy(coords)
+        edge_index_tensor = torch.from_numpy(edge_index)
+
+        node_features = build_node_features(
+            residues=residues,
+            positions=positions_tensor,
+            edge_index=edge_index_tensor,
+            amino_acid_encoder=self.amino_acid_encoder,
+        )
+
+        # ------------------------------------------------------
+        # Integrated graph
+        # ------------------------------------------------------
+
+        graph = ProteinGraphData.from_numpy(
+            coords=coords,
+            node_features=node_features,
+            edge_index=edge_index,
+            edge_features=edge_features,
+            residues=residues,
+            chains=chains,
+            residue_ids=residue_ids,
+            metadata={
                 "num_nodes": n_nodes,
                 "num_edges": edge_index.shape[1],
                 "cutoff": self.cutoff,
+                "num_node_features": node_features.shape[1],
             },
-        }
+        )
+
+        return graph
 
     @staticmethod
     def _build_edge_features(
@@ -154,66 +197,25 @@ class ProteinGraphBuilder:
 
     def validate(
         self,
-        graph: dict[str, Any],
+        graph: ProteinGraphData,
     ) -> bool:
         """
         Validate a generated protein graph.
         """
 
-        required_keys = {
-            "coords",
-            "edge_index",
-            "edge_features",
-            "residues",
-            "chains",
-            "residue_ids",
-            "metadata",
-        }
-
-        if not required_keys.issubset(graph):
-            return False
-
-        coords = graph["coords"]
-        edge_index = graph["edge_index"]
-        edge_features = graph["edge_features"]
-
-        if not isinstance(coords, np.ndarray):
-            return False
-
-        if coords.ndim != 2 or coords.shape[1] != 3:
-            return False
-
-        if not isinstance(edge_index, np.ndarray):
-            return False
-
-        if edge_index.ndim != 2 or edge_index.shape[0] != 2:
-            return False
-
-        if not isinstance(edge_features, np.ndarray):
-            return False
-
-        if edge_features.shape != (
-            edge_index.shape[1],
-            1,
+        if not isinstance(
+            graph,
+            ProteinGraphData,
         ):
             return False
 
-        if len(graph["residues"]) != coords.shape[0]:
-            return False
-
-        if len(graph["chains"]) != coords.shape[0]:
-            return False
-
-        if len(graph["residue_ids"]) != coords.shape[0]:
-            return False
-
-        return True
+        return graph.validate()
 
 
 def pdb_to_graph(
     pdb_path: str | Path,
     cutoff: float = 10.0,
-) -> dict[str, Any]:
+) -> ProteinGraphData:
     """
     Convenience function for converting a PDB file into a graph.
     """
@@ -232,10 +234,15 @@ if __name__ == "__main__":
 
     print(
         "Nodes:",
-        graph["coords"].shape,
+        graph.pos.shape,
+    )
+
+    print(
+        "Node features:",
+        graph.x.shape,
     )
 
     print(
         "Edges:",
-        graph["edge_index"].shape,
+        graph.edge_index.shape,
     )

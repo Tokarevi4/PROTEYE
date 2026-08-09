@@ -1,11 +1,13 @@
 from pathlib import Path
 
 import numpy as np
+import torch
 
 from prot_eye.protein_graph.builder import (
     ProteinGraphBuilder,
     pdb_to_graph,
 )
+from prot_eye.protein_graph.data import ProteinGraphData
 
 
 SAMPLE_PDB = Path("data/sample/1AAR.pdb")
@@ -23,19 +25,15 @@ def test_build_returns_graph() -> None:
 
     graph = builder.build(SAMPLE_PDB)
 
-    assert isinstance(graph, dict)
+    assert isinstance(
+        graph,
+        ProteinGraphData,
+    )
 
-    required_keys = {
-        "coords",
-        "edge_index",
-        "edge_features",
-        "residues",
-        "chains",
-        "residue_ids",
-        "metadata",
-    }
-
-    assert required_keys.issubset(graph.keys())
+    assert graph.pos is not None
+    assert graph.x is not None
+    assert graph.edge_index is not None
+    assert graph.edge_features is not None
 
 
 def test_graph_coordinates() -> None:
@@ -43,14 +41,18 @@ def test_graph_coordinates() -> None:
 
     graph = builder.build(SAMPLE_PDB)
 
-    coords = graph["coords"]
+    coords = graph.pos
 
-    assert isinstance(coords, np.ndarray)
+    assert isinstance(
+        coords,
+        torch.Tensor,
+    )
+
     assert coords.ndim == 2
     assert coords.shape[1] == 3
     assert coords.shape[0] > 0
-    assert coords.dtype == np.float32
-    assert np.isfinite(coords).all()
+    assert coords.dtype == torch.float32
+    assert torch.isfinite(coords).all()
 
 
 def test_graph_edges() -> None:
@@ -58,12 +60,16 @@ def test_graph_edges() -> None:
 
     graph = builder.build(SAMPLE_PDB)
 
-    edge_index = graph["edge_index"]
+    edge_index = graph.edge_index
 
-    assert isinstance(edge_index, np.ndarray)
+    assert isinstance(
+        edge_index,
+        torch.Tensor,
+    )
+
     assert edge_index.ndim == 2
     assert edge_index.shape[0] == 2
-    assert edge_index.dtype == np.int64
+    assert edge_index.dtype == torch.long
 
 
 def test_edge_features() -> None:
@@ -71,16 +77,16 @@ def test_edge_features() -> None:
 
     graph = builder.build(SAMPLE_PDB)
 
-    edge_index = graph["edge_index"]
-    edge_features = graph["edge_features"]
+    edge_index = graph.edge_index
+    edge_features = graph.edge_features
 
     assert edge_features.shape == (
         edge_index.shape[1],
         1,
     )
 
-    assert edge_features.dtype == np.float32
-    assert np.isfinite(edge_features).all()
+    assert edge_features.dtype == torch.float32
+    assert torch.isfinite(edge_features).all()
     assert (edge_features >= 0).all()
 
 
@@ -91,10 +97,10 @@ def test_graph_metadata() -> None:
 
     graph = builder.build(SAMPLE_PDB)
 
-    metadata = graph["metadata"]
+    metadata = graph.metadata
 
-    assert metadata["num_nodes"] == graph["coords"].shape[0]
-    assert metadata["num_edges"] == graph["edge_index"].shape[1]
+    assert metadata["num_nodes"] == graph.num_nodes
+    assert metadata["num_edges"] == graph.num_edges
     assert metadata["cutoff"] == 8.0
 
 
@@ -103,11 +109,11 @@ def test_graph_contains_residue_metadata() -> None:
 
     graph = builder.build(SAMPLE_PDB)
 
-    number_of_nodes = graph["coords"].shape[0]
+    number_of_nodes = graph.num_nodes
 
-    assert len(graph["residues"]) == number_of_nodes
-    assert len(graph["chains"]) == number_of_nodes
-    assert len(graph["residue_ids"]) == number_of_nodes
+    assert len(graph.residues) == number_of_nodes
+    assert len(graph.chains) == number_of_nodes
+    assert len(graph.residue_ids) == number_of_nodes
 
 
 def test_graph_validation() -> None:
@@ -116,6 +122,7 @@ def test_graph_validation() -> None:
     graph = builder.build(SAMPLE_PDB)
 
     assert builder.validate(graph)
+    assert graph.validate()
 
 
 def test_invalid_graph_fails_validation() -> None:
@@ -141,8 +148,8 @@ def test_cutoff_affects_graph() -> None:
     large_graph = large_cutoff_builder.build(SAMPLE_PDB)
 
     assert (
-        large_graph["edge_index"].shape[1]
-        >= small_graph["edge_index"].shape[1]
+        large_graph.num_edges
+        >= small_graph.num_edges
     )
 
 
@@ -152,5 +159,9 @@ def test_convenience_function() -> None:
         cutoff=10.0,
     )
 
-    assert isinstance(graph, dict)
-    assert graph["coords"].shape[1] == 3
+    assert isinstance(
+        graph,
+        ProteinGraphData,
+    )
+
+    assert graph.pos.shape[1] == 3
